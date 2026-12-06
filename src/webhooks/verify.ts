@@ -1,4 +1,4 @@
-import { AdsefidWebhookVerificationError } from "../errors.js";
+import { AdsefidValidationError, AdsefidWebhookVerificationError } from "../errors.js";
 import type { WebhookEvent } from "./events.js";
 import {
   assertFresh,
@@ -58,19 +58,23 @@ function decodeSecret(secret: string | Uint8Array): Uint8Array<ArrayBuffer> {
     return Uint8Array.from(secret);
   }
 
-  const trimmed = secret.trim();
-  let binary: string;
-  try {
-    binary = atob(trimmed);
-  } catch {
-    throw new AdsefidWebhookVerificationError(INVALID_SECRET_MESSAGE);
-  }
-  const decoded = Uint8Array.from(binary, (char) => char.charCodeAt(0));
-  // Round-trip so a lenient decoder cannot turn a mistyped secret into a wrong key.
-  if (decoded.length === 0 || !isCanonicalBase64(trimmed, bytesToBase64(decoded))) {
+  const decoded = decodeBase64(secret.trim());
+  if (decoded === undefined || decoded.length === 0) {
     throw new AdsefidWebhookVerificationError(INVALID_SECRET_MESSAGE);
   }
   return decoded;
+}
+
+function decodeBase64(text: string): Uint8Array<ArrayBuffer> | undefined {
+  let binary: string;
+  try {
+    binary = atob(text.padEnd(Math.ceil(text.length / 4) * 4, "="));
+  } catch {
+    return undefined;
+  }
+  const decoded = Uint8Array.from(binary, (char) => char.charCodeAt(0));
+  // Round-trip so a lenient decoder cannot turn malformed input into different bytes.
+  return isCanonicalBase64(text, bytesToBase64(decoded)) ? decoded : undefined;
 }
 
 function toBytes(rawBody: string | Uint8Array | ArrayBuffer): Uint8Array {
@@ -78,17 +82,6 @@ function toBytes(rawBody: string | Uint8Array | ArrayBuffer): Uint8Array {
     return utf8Encoder.encode(rawBody);
   }
   return rawBody instanceof Uint8Array ? rawBody : new Uint8Array(rawBody);
-}
-
-function constantTimeEqual(expected: string, provided: string): boolean {
-  if (expected.length !== provided.length) {
-    return false;
-  }
-  let difference = 0;
-  for (let index = 0; index < expected.length; index += 1) {
-    difference |= expected.charCodeAt(index) ^ provided.charCodeAt(index);
-  }
-  return difference === 0;
 }
 
 /**
@@ -104,6 +97,12 @@ export async function verifyAndParseWebhook(
 ): Promise<WebhookEvent> {
   const { rawBody, signatureHeader, timestampHeader, secret } = params;
   const maxAgeSeconds = params.maxAgeSeconds ?? DEFAULT_MAX_AGE_SECONDS;
+  if (!Number.isFinite(maxAgeSeconds) || maxAgeSeconds < 0) {
+    throw new AdsefidValidationError(
+      "maxAgeSeconds must be a finite number of at least 0",
+      "maxAgeSeconds",
+    );
+  }
 
   const key = decodeSecret(secret);
   const timestamp = parseTimestampHeader(timestampHeader);
@@ -122,15 +121,16 @@ export async function verifyAndParseWebhook(
     key,
     { name: "HMAC", hash: "SHA-256" },
     false,
-    ["sign"],
+    ["verify"],
   );
-  // Base64-encoded directly from the raw HMAC digest bytes — no hex step.
-  const digest = new Uint8Array(await crypto.subtle.sign("HMAC", hmacKey, signedBytes));
-  const expectedSignature = bytesToBase64(digest);
+  const signatureBytes = decodeBase64(providedSignature);
 
   // Signature first, then freshness — the sibling SDKs check in this order, so
   // the same request reports the same failure everywhere.
-  if (!constantTimeEqual(expectedSignature, providedSignature)) {
+  if (
+    signatureBytes === undefined ||
+    !(await crypto.subtle.verify("HMAC", hmacKey, signatureBytes, signedBytes))
+  ) {
     throw new AdsefidWebhookVerificationError(SIGNATURE_MISMATCH_MESSAGE);
   }
   assertFresh(timestamp, maxAgeSeconds);

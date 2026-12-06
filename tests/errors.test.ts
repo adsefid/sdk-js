@@ -293,6 +293,22 @@ describe("per-call cancellation", () => {
     expect(caught.message).toContain("aborted by the caller");
   });
 
+  it("uses the caller's abort reason as the cause when it fires mid-flight", async () => {
+    const hanging: typeof fetch = (_input, init) =>
+      new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(new Error("fetch failed")));
+      });
+    const user = new UserResource(testConfig(fetchStub(), { fetchImpl: hanging }));
+    const controller = new AbortController();
+    const reason = new Error("user cancelled");
+
+    const pending = user.getInfo({ signal: controller.signal }).catch((err: unknown) => err);
+    controller.abort(reason);
+    const caught = (await pending) as AdsefidTransportError;
+
+    expect(caught.cause).toBe(reason);
+  });
+
   it("rejects without sending when the signal is already aborted", async () => {
     const stub = fetchStub({ body: "{}" });
     const user = new UserResource(testConfig(stub));

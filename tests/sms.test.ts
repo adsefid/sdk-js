@@ -478,3 +478,15 @@ describe.each(["sms", "messenger"] as const)("%s status lookup", (area) => {
     }
   });
 });
+
+describe("request URL limit", () => {
+  it("refuses a GET over 8000 characters of path and query before sending", async () => {
+    const stub = fetchStub();
+    const sms = new SmsResource(testConfig(stub));
+
+    await expect(sms.getReceived({ line_number: "1".repeat(8000) })).rejects.toBeInstanceOf(
+      AdsefidValidationError,
+    );
+    expect(stub.calls).toHaveLength(0);
+  });
+});

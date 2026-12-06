@@ -53,6 +53,9 @@ export function resolveClientOptions(options: AdsefidClientOptions): ResolvedAds
   if (typeof options.apiKey !== "string" || options.apiKey.trim() === "") {
     throw new AdsefidValidationError("apiKey is required and must be non-blank", "apiKey");
   }
+  if (/[\r\n]/u.test(options.apiKey)) {
+    throw new AdsefidValidationError("apiKey must contain no line breaks", "apiKey");
+  }
   const baseUrl = options.baseUrl ?? DEFAULT_BASE_URL;
   assertAbsoluteHttpUrl(baseUrl);
 

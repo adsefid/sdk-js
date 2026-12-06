@@ -19,8 +19,7 @@ export interface CallOptions {
 export interface RequestOptions {
   method: HttpMethod;
   path: string;
-  /** A string is escaped as one value; an array is escaped per item, deduplicated, and joined with a literal comma. */
-  query?: Record<string, string | readonly string[] | undefined>;
+  query?: Record<string, string | undefined>;
   jsonBody?: unknown;
   formBody?: FormData;
   /** Shape of the success `data` payload; defaults to a JSON object. */
@@ -28,6 +27,8 @@ export interface RequestOptions {
 }
 
 const UNKNOWN_ERROR_CODE = -1;
+const UNKNOWN_ERROR_NAME = "UNKNOWN_ERROR";
+const RATE_LIMITED_NAME = "RATE_LIMITED";
 
 /**
  * Longest path-and-query the SDK sends. The service sits behind a proxy that rejects request
@@ -43,7 +44,7 @@ const RATE_LIMIT_CODES: readonly number[] = [
 function buildUrl(
   baseUrl: string,
   path: string,
-  query?: Record<string, string | readonly string[] | undefined>,
+  query?: Record<string, string | undefined>,
 ): string {
   const pairs: string[] = [];
   if (query) {
@@ -51,10 +52,7 @@ function buildUrl(
       if (value === undefined) {
         continue;
       }
-      const encoded =
-        typeof value === "string"
-          ? encodeURIComponent(value)
-          : [...new Set(value)].map(encodeURIComponent).join(",");
+      const encoded = encodeURIComponent(value);
       if (encoded !== "") {
         pairs.push(`${key}=${encoded}`);
       }
@@ -64,7 +62,7 @@ function buildUrl(
   const target = url.pathname + url.search;
   if (target.length > MAX_REQUEST_TARGET_LENGTH) {
     throw new AdsefidValidationError(
-      `The request URL is ${target.length} characters long, over the ${MAX_REQUEST_TARGET_LENGTH} the service accepts; send fewer IDs per call.`,
+      `The request URL is ${target.length} characters long, over the ${MAX_REQUEST_TARGET_LENGTH} the service accepts.`,
     );
   }
   return url.toString();
@@ -114,7 +112,7 @@ export async function sendRequest<TData>(
 
   const failure = (what: string, err: unknown, status?: number): AdsefidTransportError => {
     if (callerSignal?.aborted) {
-      return new AdsefidTransportError(`${what} was aborted by the caller`, err);
+      return new AdsefidTransportError(`${what} was aborted by the caller`, callerSignal.reason);
     }
     if (timedOut) {
       return new AdsefidTransportError(`${what} timed out after ${config.timeoutMs}ms`, err);
@@ -183,14 +181,14 @@ export async function sendRequest<TData>(
       throw new AdsefidRateLimitError({
         message: `HTTP 429 from ${options.path} without a valid error envelope`,
         code: WebServiceResponseCode.REQUEST_LIMIT_REACHED,
-        codeName: "RATE_LIMITED",
+        codeName: RATE_LIMITED_NAME,
         httpStatusCode: response.status,
       });
     }
     throw new AdsefidApiError({
       message: `HTTP ${response.status} from ${options.path} without a valid error envelope`,
       code: UNKNOWN_ERROR_CODE,
-      codeName: "UNKNOWN_ERROR",
+      codeName: UNKNOWN_ERROR_NAME,
       httpStatusCode: response.status,
     });
   }

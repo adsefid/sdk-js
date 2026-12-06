@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AdsefidValidationError } from "../src/errors.js";
 import { MESSENGER_MAX_FILE_SIZE_BYTES } from "../src/models/messenger.js";
 import { buildFileFormData } from "../src/multipart.js";
@@ -258,6 +258,49 @@ describe("file upload", () => {
           contentType: "video/mp4",
         }),
       ).rejects.toBeInstanceOf(AdsefidValidationError);
+    });
+
+    it("stops reading a stream as soon as it exceeds the limit", async () => {
+      const chunk = new Uint8Array(MESSENGER_MAX_FILE_SIZE_BYTES / 2 + 1);
+      let pulls = 0;
+      const stream = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          pulls += 1;
+          controller.enqueue(chunk);
+        },
+      });
+
+      await expect(
+        buildFileFormData({ file: stream, filename: "a.mp4", contentType: "video/mp4" }),
+      ).rejects.toBeInstanceOf(AdsefidValidationError);
+      expect(pulls).toBe(2);
+    });
+
+    it("accepts a stream of exactly 15 MiB", async () => {
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new Uint8Array(MESSENGER_MAX_FILE_SIZE_BYTES));
+          controller.close();
+        },
+      });
+
+      const form = await buildFileFormData({
+        file: stream,
+        filename: "a.mp4",
+        contentType: "video/mp4",
+      });
+
+      expect((form.get("file") as UploadedFile).size).toBe(MESSENGER_MAX_FILE_SIZE_BYTES);
+    });
+
+    it("checks a Uint8Array's length before copying it", async () => {
+      const bytes = new Uint8Array(MESSENGER_MAX_FILE_SIZE_BYTES + 1);
+      const slice = vi.spyOn(bytes, "slice");
+
+      await expect(
+        buildFileFormData({ file: bytes, filename: "a.mp4", contentType: "video/mp4" }),
+      ).rejects.toBeInstanceOf(AdsefidValidationError);
+      expect(slice).not.toHaveBeenCalled();
     });
   });
 });

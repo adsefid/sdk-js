@@ -147,9 +147,13 @@ export class SmsResource {
       { name: "message_ids", value: query.message_ids },
       { name: "local_ids", value: query.local_ids },
     ]);
-    const combinedCount =
-      new Set(query.message_ids ?? []).size + new Set(query.local_ids ?? []).size;
-    assertMaxCount(combinedCount, LIMITS.combinedStatusIdsMax, "message_ids+local_ids");
+    const messageIds = [...new Set(query.message_ids)];
+    const localIds = [...new Set(query.local_ids)];
+    assertMaxCount(
+      messageIds.length + localIds.length,
+      LIMITS.combinedStatusIdsMax,
+      "message_ids+local_ids",
+    );
 
     const response = await sendRequest<Wire<GetSmsStatusResponse>>(
       this.config,
@@ -157,8 +161,8 @@ export class SmsResource {
         method: "QUERY",
         path: "/v1/sms/status",
         jsonBody: {
-          message_ids: query.message_ids?.length ? [...new Set(query.message_ids)] : undefined,
-          local_ids: query.local_ids?.length ? [...new Set(query.local_ids)] : undefined,
+          message_ids: messageIds.length ? messageIds : undefined,
+          local_ids: localIds.length ? localIds : undefined,
         },
       },
       options,

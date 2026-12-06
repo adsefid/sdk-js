@@ -199,9 +199,13 @@ export class MessengerResource {
       { name: "message_ids", value: query.message_ids },
       { name: "local_ids", value: query.local_ids },
     ]);
-    const combinedCount =
-      new Set(query.message_ids ?? []).size + new Set(query.local_ids ?? []).size;
-    assertMaxCount(combinedCount, LIMITS.combinedStatusIdsMax, "message_ids+local_ids");
+    const messageIds = [...new Set(query.message_ids)];
+    const localIds = [...new Set(query.local_ids)];
+    assertMaxCount(
+      messageIds.length + localIds.length,
+      LIMITS.combinedStatusIdsMax,
+      "message_ids+local_ids",
+    );
 
     const response = await sendRequest<Wire<GetMessengerStatusResponse>>(
       this.config,
@@ -209,8 +213,8 @@ export class MessengerResource {
         method: "QUERY",
         path: "/v1/messenger/status",
         jsonBody: {
-          message_ids: query.message_ids?.length ? [...new Set(query.message_ids)] : undefined,
-          local_ids: query.local_ids?.length ? [...new Set(query.local_ids)] : undefined,
+          message_ids: messageIds.length ? messageIds : undefined,
+          local_ids: localIds.length ? localIds : undefined,
         },
       },
       options,

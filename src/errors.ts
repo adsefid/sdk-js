@@ -52,7 +52,7 @@ export class AdsefidApiError extends AdsefidError {
 }
 
 /**
- * Thrown for MESSAGE_LIMIT_REACHED (2035) and REQUEST_LIMIT_REACHED (2036).
+ * Thrown for any HTTP 429 and for MESSAGE_LIMIT_REACHED (2035) and REQUEST_LIMIT_REACHED (2036).
  */
 export class AdsefidRateLimitError extends AdsefidApiError {
   public constructor(params: {

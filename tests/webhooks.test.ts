@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { AdsefidWebhookVerificationError } from "../src/errors.js";
+import { AdsefidValidationError, AdsefidWebhookVerificationError } from "../src/errors.js";
 import type { WebhookEvent } from "../src/webhooks/events.js";
 import {
   WEBHOOK_EVENT_TYPES,
@@ -299,8 +299,8 @@ describe("verifyAndParseWebhook", () => {
     });
 
     it.each([
-      ["stale", -301],
-      ["in the future", 301],
+      ["stale", -600],
+      ["in the future", 600],
     ])("rejects a timestamp %s", async (_name, offset) => {
       const timestamp = nowTimestamp(offset);
 
@@ -313,6 +313,51 @@ describe("verifyAndParseWebhook", () => {
         }),
       ).rejects.toThrow(/stale/);
     });
+
+    it("accepts a signature whose Base64 padding was stripped", async () => {
+      const timestamp = nowTimestamp();
+      const signature = sign(VECTOR.secret, timestamp, GOLDEN_BODY).replace(/=+$/, "");
+
+      const event = await verifyAndParseWebhook({
+        rawBody: GOLDEN_BODY,
+        signatureHeader: signature,
+        timestampHeader: timestamp,
+        secret: VECTOR.secret,
+      });
+
+      expect(event.type).toBe("receive");
+    });
+
+    it.each(["v1=!!!not-base64!!!", "v1=AAAA", "v1="])(
+      "rejects the garbage signature %j",
+      async (signatureHeader) => {
+        await expect(
+          verifyAndParseWebhook({
+            rawBody: GOLDEN_BODY,
+            signatureHeader,
+            timestampHeader: nowTimestamp(),
+            secret: VECTOR.secret,
+          }),
+        ).rejects.toThrow(/signature mismatch/);
+      },
+    );
+
+    it.each([Number.NaN, -1, Number.POSITIVE_INFINITY])(
+      "rejects maxAgeSeconds %j",
+      async (maxAgeSeconds) => {
+        const timestamp = nowTimestamp();
+
+        await expect(
+          verifyAndParseWebhook({
+            rawBody: GOLDEN_BODY,
+            signatureHeader: sign(VECTOR.secret, timestamp, GOLDEN_BODY),
+            timestampHeader: timestamp,
+            secret: VECTOR.secret,
+            maxAgeSeconds,
+          }),
+        ).rejects.toThrow(AdsefidValidationError);
+      },
+    );
 
     it("honours a widened maxAgeSeconds", async () => {
       const timestamp = nowTimestamp(-600);

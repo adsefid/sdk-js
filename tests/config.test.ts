@@ -39,6 +39,13 @@ describe("resolveClientOptions", () => {
     },
   );
 
+  it.each(["bad\nkey", "bad\rkey", "key\r\nX-Injected: 1"])(
+    "rejects the api key with a line break %j",
+    (apiKey) => {
+      expect(() => resolveClientOptions({ apiKey })).toThrow(AdsefidValidationError);
+    },
+  );
+
   it.each(["", "   "])("rejects the blank api key %j before any request", (apiKey) => {
     expect(() => resolveClientOptions({ apiKey })).toThrow(AdsefidValidationError);
   });
