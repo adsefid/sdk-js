@@ -1,4 +1,5 @@
 import type { ResolvedAdsefidClientOptions } from "./config.js";
+import { decodeErrorDetails } from "./decode.js";
 import { WebServiceResponseCode } from "./enums.js";
 import {
   AdsefidApiError,
@@ -19,8 +20,7 @@ export interface CallOptions {
 export interface RequestOptions {
   method: HttpMethod;
   path: string;
-  /** A string is escaped as one value; an array is escaped per item, deduplicated, and joined with a literal comma. */
-  query?: Record<string, string | readonly string[] | undefined>;
+  query?: Record<string, string | undefined>;
   jsonBody?: unknown;
   formBody?: FormData;
   /** Shape of the success `data` payload; defaults to a JSON object. */
@@ -40,46 +40,67 @@ const RATE_LIMIT_CODES: readonly number[] = [
   WebServiceResponseCode.REQUEST_LIMIT_REACHED,
 ];
 
+interface PreparedConfig {
+  baseHeaders: Readonly<Record<string, string>>;
+  basePathLength: number;
+}
+
+const preparedConfigs = new WeakMap<ResolvedAdsefidClientOptions, PreparedConfig>();
+
+function prepare(config: ResolvedAdsefidClientOptions): PreparedConfig {
+  let prepared = preparedConfigs.get(config);
+  if (prepared === undefined) {
+    prepared = {
+      baseHeaders: Object.freeze({
+        "X-API-KEY": config.apiKey,
+        "User-Agent": config.userAgent,
+      }),
+      basePathLength: new URL(config.baseUrl).pathname.replace(/\/+$/, "").length,
+    };
+    preparedConfigs.set(config, prepared);
+  }
+  return prepared;
+}
+
 function buildUrl(
-  baseUrl: string,
+  config: ResolvedAdsefidClientOptions,
+  prepared: PreparedConfig,
   path: string,
-  query?: Record<string, string | readonly string[] | undefined>,
+  query?: Record<string, string | undefined>,
 ): string {
   const pairs: string[] = [];
   if (query) {
     for (const [key, value] of Object.entries(query)) {
-      if (value === undefined) {
-        continue;
-      }
-      const encoded =
-        typeof value === "string"
-          ? encodeURIComponent(value)
-          : [...new Set(value)].map(encodeURIComponent).join(",");
-      if (encoded !== "") {
-        pairs.push(`${key}=${encoded}`);
+      if (value !== undefined && value !== "") {
+        pairs.push(`${key}=${encodeURIComponent(value)}`);
       }
     }
   }
-  const url = new URL(baseUrl + path + (pairs.length > 0 ? `?${pairs.join("&")}` : ""));
-  const target = url.pathname + url.search;
-  if (target.length > MAX_REQUEST_TARGET_LENGTH) {
-    throw new AdsefidValidationError(
-      `The request URL is ${target.length} characters long, over the ${MAX_REQUEST_TARGET_LENGTH} the service accepts; send fewer IDs per call.`,
-    );
+  if (pairs.length === 0) {
+    assertTargetLength(prepared.basePathLength + path.length);
+    return config.baseUrl + path;
   }
+  const url = new URL(`${config.baseUrl}${path}?${pairs.join("&")}`);
+  assertTargetLength(url.pathname.length + url.search.length);
   return url.toString();
 }
 
-export async function sendRequest<TData>(
+function assertTargetLength(length: number): void {
+  if (length > MAX_REQUEST_TARGET_LENGTH) {
+    throw new AdsefidValidationError(
+      `The request URL is ${length} characters long, over the ${MAX_REQUEST_TARGET_LENGTH} the service accepts; send fewer IDs per call.`,
+    );
+  }
+}
+
+export async function sendRequest(
   config: ResolvedAdsefidClientOptions,
   options: RequestOptions,
   callOptions?: CallOptions,
-): Promise<TData> {
-  const url = buildUrl(config.baseUrl, options.path, options.query);
-  const headers: Record<string, string> = {
-    "X-API-KEY": config.apiKey,
-    "User-Agent": config.userAgent,
-  };
+): Promise<unknown> {
+  const prepared = prepare(config);
+  const url = buildUrl(config, prepared, options.path, options.query);
+  const headers: Record<string, string> = { ...prepared.baseHeaders };
 
   let body: FormData | string | undefined;
   if (options.formBody) {
@@ -164,7 +185,8 @@ export async function sendRequest<TData>(
   }
 
   if (isErrorEnvelope(parsed)) {
-    const { code, name, details } = parsed.error;
+    const { code, name } = parsed.error;
+    const details = decodeErrorDetails(parsed.error.details);
     const errorParams = {
       message: `${name} (code ${code}) from ${options.path}`,
       code,
@@ -201,7 +223,7 @@ export async function sendRequest<TData>(
     );
   }
 
-  return parsed.data as TData;
+  return parsed.data;
 }
 
 function isSuccessEnvelope(

@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { AdsefidWebhookVerificationError } from "../src/errors.js";
+import { AdsefidValidationError, AdsefidWebhookVerificationError } from "../src/errors.js";
 import type { WebhookEvent } from "../src/webhooks/events.js";
 import {
   WEBHOOK_EVENT_TYPES,
@@ -299,8 +299,8 @@ describe("verifyAndParseWebhook", () => {
     });
 
     it.each([
-      ["stale", -301],
-      ["in the future", 301],
+      ["stale", -600],
+      ["in the future", 600],
     ])("rejects a timestamp %s", async (_name, offset) => {
       const timestamp = nowTimestamp(offset);
 
@@ -338,6 +338,41 @@ describe("verifyAndParseWebhook", () => {
           secret: VECTOR.secret,
         }),
       ).rejects.toThrow(/signature/);
+    });
+
+    it.each([Number.NaN, -1, Number.POSITIVE_INFINITY])(
+      "rejects the unusable maxAgeSeconds %s",
+      async (maxAgeSeconds) => {
+        const timestamp = nowTimestamp(-A_CENTURY);
+
+        await expect(
+          verifyAndParseWebhook({
+            rawBody: GOLDEN_BODY,
+            signatureHeader: sign(VECTOR.secret, timestamp, GOLDEN_BODY),
+            timestampHeader: timestamp,
+            secret: VECTOR.secret,
+            maxAgeSeconds,
+          }),
+        ).rejects.toThrow(AdsefidValidationError);
+      },
+    );
+
+    it.each([
+      ["unpadded Base64", (signature: string) => signature.replace(/=+$/, "")],
+      ["a non-Base64 digest", () => "v1=!!!not-base64!!!"],
+      ["an empty digest", () => "v1="],
+      ["a padded digest with a trailing space", (signature: string) => `${signature} `],
+    ])("treats %s as a signature mismatch", async (_name, mangle) => {
+      const timestamp = nowTimestamp();
+
+      await expect(
+        verifyAndParseWebhook({
+          rawBody: GOLDEN_BODY,
+          signatureHeader: mangle(sign(VECTOR.secret, timestamp, GOLDEN_BODY)),
+          timestampHeader: timestamp,
+          secret: VECTOR.secret,
+        }),
+      ).rejects.toThrow(/signature mismatch/i);
     });
 
     it.each([

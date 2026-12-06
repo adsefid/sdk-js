@@ -52,7 +52,8 @@ src/
   index.ts                 the single barrel export — every public symbol comes from here
   client.ts                AdsefidClient: constructs config, owns .sms/.messenger/.user
   config.ts                AdsefidClientOptions type + resolveClientOptions() defaults
-  wire.ts                  mapResponse(): turns a malformed response body into AdsefidTransportError
+  wire.ts                  mapResponse() and the strict readers (str/num/bool/obj/list/date...) that throw on a bad shape
+  decode.ts                one decoder per response model, built from the wire readers, plus error.details decoding
   http.ts                  sendRequest(): builds fetch call, applies timeout, parses envelope, throws typed errors
   multipart.ts             buildFileFormData(): Blob/ArrayBuffer/ReadableStream -> FormData with field "file"
   validation.ts            LIMITS (every request bound) + LOCAL_ID_PATTERN + assert* pre-flight checks
@@ -75,8 +76,8 @@ src/
 
 ## Supported runtimes
 
-Node.js 22+, Bun 1.2+, and Deno 2.0+ are all first-class. CI runs the whole Vitest suite on each
-(`npm run test:bun`, `npm run test:deno`), smoke-tests the built package on each
+Node.js 22+, Bun 1.2+, and Deno 2.0+ are all first-class. CI runs the whole Vitest suite on Node 22,
+24 and 26, Bun and Deno (`npm run test:bun`, `npm run test:deno`), smoke-tests the built package on each
 (`tests/runtime/smoke.mjs`, which imports by package name so the `exports` map is exercised), and
 checks the package shape with publint and are-the-types-wrong (`npm run check:package`). The
 Deno 2.0 floor job runs only the smoke test, because Vitest/Vite need a newer Deno than the SDK
@@ -139,8 +140,10 @@ handing off a change, run `make runtimes` and `make check-package`.
   UTF-8 bytes of the Base64 string does not verify against the live service.
 - **An empty webhook key is rejected** (an empty HMAC key signs anything).
 - **Response shapes.** `sendRequest` checks the envelope and that `data` is an object (or an array
-  with `expect: "array"`); each resource wraps its model mapping in `mapResponse` (`src/wire.ts`) so a
-  malformed body surfaces as `AdsefidTransportError`, never a bare `TypeError`. Every resource method
+  with `expect: "array"`) and returns it as `unknown`; each resource decodes it through a `src/decode.ts`
+  decoder inside `mapResponse` (`src/wire.ts`). Every non-nullable field must be present with the
+  right JSON type, so a malformed body surfaces as `AdsefidTransportError`, never a bare
+  `TypeError` or a silent default. Nullable fields may be absent or null. Every resource method
   takes a trailing `CallOptions` (`{ signal }`).
 - **Uploads** require `contentType` and are capped at `MESSENGER_MAX_FILE_SIZE_BYTES` (15 MiB).
 - **No retry logic anywhere in this SDK.** Every request is a single attempt.

@@ -4,6 +4,7 @@ import {
   DEFAULT_BASE_URL,
   DEFAULT_TIMEOUT_MS,
   DEFAULT_USER_AGENT,
+  MAX_TIMEOUT_MS,
   resolveClientOptions,
 } from "../src/config.js";
 import { AdsefidTransportError, AdsefidValidationError } from "../src/errors.js";
@@ -41,6 +42,22 @@ describe("resolveClientOptions", () => {
 
   it.each(["", "   "])("rejects the blank api key %j before any request", (apiKey) => {
     expect(() => resolveClientOptions({ apiKey })).toThrow(AdsefidValidationError);
+  });
+
+  it.each(["k\nk", "k\rk", "k\r\nX-Injected: 1"])(
+    "rejects the api key with a line break %j",
+    (apiKey) => {
+      expect(() => resolveClientOptions({ apiKey })).toThrow(AdsefidValidationError);
+    },
+  );
+
+  it.each([
+    "https://api.test?x=1",
+    "https://api.test/path?",
+    "https://api.test#frag",
+    "https://api.test/path/?x=1#frag",
+  ])("rejects the base URL with a query or fragment %j", (baseUrl) => {
+    expect(() => resolveClientOptions({ apiKey: "k", baseUrl })).toThrow(AdsefidValidationError);
   });
 
   it.each(["", "api.test", "/relative", "ftp://api.test", "not a url"])(
@@ -161,7 +178,18 @@ describe("fetch invocation", () => {
 });
 
 describe("timeoutMs validation", () => {
-  it.each([0, -1, Number.NaN, Number.POSITIVE_INFINITY])("rejects %s", (timeoutMs) => {
-    expect(() => resolveClientOptions({ apiKey: "k", timeoutMs })).toThrow(AdsefidValidationError);
+  it.each([0, -1, Number.NaN, Number.POSITIVE_INFINITY, MAX_TIMEOUT_MS + 1])(
+    "rejects %s",
+    (timeoutMs) => {
+      expect(() => resolveClientOptions({ apiKey: "k", timeoutMs })).toThrow(
+        AdsefidValidationError,
+      );
+    },
+  );
+
+  it("accepts the largest timer delay", () => {
+    expect(resolveClientOptions({ apiKey: "k", timeoutMs: MAX_TIMEOUT_MS }).timeoutMs).toBe(
+      MAX_TIMEOUT_MS,
+    );
   });
 });

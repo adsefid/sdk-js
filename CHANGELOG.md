@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### Changed (stricter validation)
+- Success bodies are decoded field by field: a missing non-nullable field or a wrong JSON type is an
+  `AdsefidTransportError` instead of being passed through, for every endpoint and for webhook events.
+  Datetimes must be `YYYY-MM-DDThh:mm:ss[.f{1,7}](Z|+hh:mm)`.
+- `error.details` that does not match the documented shape is dropped (the code and name are kept).
+- An `apiKey` containing a line break is rejected at construction, as is a `baseUrl` with a query or
+  fragment.
+- `timeoutMs` above 2147483647 is rejected (it used to fire after about 1 ms).
+- `verifyAndParseWebhook` rejects a `maxAgeSeconds` that is not a finite, non-negative number with
+  `AdsefidValidationError` (`NaN` used to disable the freshness check), and compares the signature as
+  decoded digest bytes: unpadded or non-Base64 signatures are a mismatch.
+- Upload streams are read with a byte counter that stops at 15 MiB plus one byte instead of
+  buffering the whole stream first.
+- Status lookups and cancellations share one validation path that deduplicates IDs once.
+
 ### Breaking
 - `contentType` is required by `uploadFile`/`buildFileFormData`.
 - `MESSENGER_ALLOWED_MIME_TYPES` is removed (the documented list is not exhaustive).
@@ -14,7 +29,7 @@
   when the body is not JSON. Any 429 is a rate limit.
 
 ### Fixed
-- Status lookups send ids joined by literal commas, and a GET whose path and query pass 8,000
+- Status lookups send JSON arrays in a `QUERY` body, and a GET whose path and query pass 8,000
   characters throws `AdsefidValidationError` instead of reaching the gateway's HTML 414.
 - `verifyAndParseWebhook` rejects an empty `Uint8Array` or string secret.
 - A malformed success body surfaces as `AdsefidTransportError` instead of a `TypeError`.

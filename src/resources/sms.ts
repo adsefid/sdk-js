@@ -1,5 +1,14 @@
 import type { ResolvedAdsefidClientOptions } from "../config.js";
-import { dateFromWire, dateToWire, nullableDateFromWire, type Wire } from "../dates.js";
+import { dateToWire } from "../dates.js";
+import {
+  decodeCancel,
+  decodeSmsBulk,
+  decodeSmsP2P,
+  decodeSmsReceived,
+  decodeSmsSingle,
+  decodeSmsTemplate,
+  decodeStatus,
+} from "../decode.js";
 import { type CallOptions, sendRequest } from "../http.js";
 import type {
   CancelSmsRequest,
@@ -18,13 +27,12 @@ import type {
   SendTemplateSmsResponse,
 } from "../models/sms.js";
 import {
-  assertAtLeastOneProvided,
   assertInRange,
-  assertMaxCount,
   assertMaxLength,
   assertNonEmptyArray,
   assertRequired,
   assertValidLocalId,
+  buildIdLookupBody,
   LIMITS,
 } from "../validation.js";
 import { mapResponse } from "../wire.js";
@@ -44,7 +52,7 @@ export class SmsResource {
     assertMaxLength(request.message, LIMITS.smsMessageMaxLength, "message");
     assertValidLocalId(request.local_id, "local_id");
 
-    const response = await sendRequest<Wire<SendSingleSmsResponse>>(
+    const response = await sendRequest(
       this.config,
       {
         method: "POST",
@@ -54,10 +62,7 @@ export class SmsResource {
       options,
     );
 
-    return mapResponse("/v1/sms/single", () => ({
-      ...response,
-      send_time: nullableDateFromWire(response.send_time, "send_time"),
-    }));
+    return mapResponse("/v1/sms/single", () => decodeSmsSingle(response));
   }
 
   /** POST /v1/sms/bulk — item errors are returned in the partial response (doc §4.2). */
@@ -70,7 +75,7 @@ export class SmsResource {
     assertMaxLength(request.message, LIMITS.smsMessageMaxLength, "message");
     assertRequired(request.line_number, "line_number");
 
-    const response = await sendRequest<Wire<SendBulkSmsResponse>>(
+    const response = await sendRequest(
       this.config,
       {
         method: "POST",
@@ -80,10 +85,7 @@ export class SmsResource {
       options,
     );
 
-    return mapResponse("/v1/sms/bulk", () => ({
-      ...response,
-      send_time: nullableDateFromWire(response.send_time, "send_time"),
-    }));
+    return mapResponse("/v1/sms/bulk", () => decodeSmsBulk(response));
   }
 
   /** POST /v1/sms/p2p — item errors are returned in the partial response (doc §4.3). */
@@ -94,7 +96,7 @@ export class SmsResource {
     assertNonEmptyArray(request.messages, "messages");
     assertRequired(request.line_number, "line_number");
 
-    const response = await sendRequest<Wire<SendP2PSmsResponse>>(
+    const response = await sendRequest(
       this.config,
       {
         method: "POST",
@@ -104,10 +106,7 @@ export class SmsResource {
       options,
     );
 
-    return mapResponse("/v1/sms/p2p", () => ({
-      ...response,
-      send_time: nullableDateFromWire(response.send_time, "send_time"),
-    }));
+    return mapResponse("/v1/sms/p2p", () => decodeSmsP2P(response));
   }
 
   /** POST /v1/sms/template — doc §4.4 */
@@ -121,7 +120,7 @@ export class SmsResource {
     assertRequired(request.line_number, "line_number");
     assertValidLocalId(request.local_id, "local_id");
 
-    const response = await sendRequest<Wire<SendTemplateSmsResponse>>(
+    const response = await sendRequest(
       this.config,
       {
         method: "POST",
@@ -131,11 +130,7 @@ export class SmsResource {
       options,
     );
 
-    return mapResponse("/v1/sms/template", () => ({
-      ...response,
-      send_time: nullableDateFromWire(response.send_time, "send_time"),
-      expiry_date: nullableDateFromWire(response.expiry_date, "expiry_date"),
-    }));
+    return mapResponse("/v1/sms/template", () => decodeSmsTemplate(response));
   }
 
   /** QUERY /v1/sms/status — up to 2,000 distinct IDs in a JSON body (doc §4.5). */
@@ -143,34 +138,19 @@ export class SmsResource {
     query: GetSmsStatusQuery,
     options?: CallOptions,
   ): Promise<GetSmsStatusResponse> {
-    assertAtLeastOneProvided([
-      { name: "message_ids", value: query.message_ids },
-      { name: "local_ids", value: query.local_ids },
-    ]);
-    const combinedCount =
-      new Set(query.message_ids ?? []).size + new Set(query.local_ids ?? []).size;
-    assertMaxCount(combinedCount, LIMITS.combinedStatusIdsMax, "message_ids+local_ids");
+    const jsonBody = buildIdLookupBody(query, LIMITS.combinedStatusIdsMax);
 
-    const response = await sendRequest<Wire<GetSmsStatusResponse>>(
+    const response = await sendRequest(
       this.config,
       {
         method: "QUERY",
         path: "/v1/sms/status",
-        jsonBody: {
-          message_ids: query.message_ids?.length ? [...new Set(query.message_ids)] : undefined,
-          local_ids: query.local_ids?.length ? [...new Set(query.local_ids)] : undefined,
-        },
+        jsonBody,
       },
       options,
     );
 
-    return mapResponse("/v1/sms/status", () => ({
-      receptors: response.receptors.map((receptor) => ({
-        ...receptor,
-        send_time: nullableDateFromWire(receptor.send_time, "send_time"),
-        delivery_time: nullableDateFromWire(receptor.delivery_time, "delivery_time"),
-      })),
-    }));
+    return mapResponse("/v1/sms/status", () => decodeStatus(response));
   }
 
   /** POST /v1/sms/cancel — doc §4.6 */
@@ -178,15 +158,9 @@ export class SmsResource {
     request: CancelSmsRequest,
     options?: CallOptions,
   ): Promise<CancelSmsResponse> {
-    assertAtLeastOneProvided([
-      { name: "message_ids", value: request.message_ids },
-      { name: "local_ids", value: request.local_ids },
-    ]);
-    const combinedCount =
-      new Set(request.message_ids ?? []).size + new Set(request.local_ids ?? []).size;
-    assertMaxCount(combinedCount, LIMITS.combinedCancelIdsMax, "message_ids+local_ids");
+    buildIdLookupBody(request, LIMITS.combinedCancelIdsMax);
 
-    return sendRequest<CancelSmsResponse>(
+    const response = await sendRequest(
       this.config,
       {
         method: "POST",
@@ -195,6 +169,8 @@ export class SmsResource {
       },
       options,
     );
+
+    return mapResponse("/v1/sms/cancel", () => decodeCancel(response));
   }
 
   /** GET /v1/sms/receive — doc §4.7 */
@@ -207,7 +183,7 @@ export class SmsResource {
       assertInRange(query.count, LIMITS.receiveCountMin, LIMITS.receiveCountMax, "count");
     }
 
-    const response = await sendRequest<Wire<GetReceivedSmsResponse>>(
+    const response = await sendRequest(
       this.config,
       {
         method: "GET",
@@ -221,11 +197,6 @@ export class SmsResource {
       options,
     );
 
-    return mapResponse("/v1/sms/receive", () => ({
-      messages: response.messages.map((message) => ({
-        ...message,
-        receive_date: dateFromWire(message.receive_date, "receive_date"),
-      })),
-    }));
+    return mapResponse("/v1/sms/receive", () => decodeSmsReceived(response));
   }
 }

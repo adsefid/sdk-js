@@ -1,5 +1,10 @@
 import type { ResolvedAdsefidClientOptions } from "../config.js";
-import { dateFromWire, type Wire } from "../dates.js";
+import {
+  decodeUserInfo,
+  decodeUserLines,
+  decodeUserProfiles,
+  decodeUserTemplates,
+} from "../decode.js";
 import { type CallOptions, sendRequest } from "../http.js";
 import type {
   GetUserInfoResponse,
@@ -17,7 +22,7 @@ export class UserResource {
 
   /** GET /v1/user/info — doc §6.1 */
   public async getInfo(options?: CallOptions): Promise<GetUserInfoResponse> {
-    return sendRequest<GetUserInfoResponse>(
+    const response = await sendRequest(
       this.config,
       {
         method: "GET",
@@ -25,11 +30,13 @@ export class UserResource {
       },
       options,
     );
+
+    return mapResponse("/v1/user/info", () => decodeUserInfo(response));
   }
 
   /** GET /v1/user/lines — doc §6.2 */
   public async getLines(options?: CallOptions): Promise<GetUserLinesResponse> {
-    return sendRequest<GetUserLinesResponse>(
+    const response = await sendRequest(
       this.config,
       {
         method: "GET",
@@ -38,11 +45,13 @@ export class UserResource {
       },
       options,
     );
+
+    return mapResponse("/v1/user/lines", () => decodeUserLines(response));
   }
 
   /** GET /v1/user/profiles — doc §6.3 */
   public async getProfiles(options?: CallOptions): Promise<GetUserProfilesResponse> {
-    return sendRequest<GetUserProfilesResponse>(
+    const response = await sendRequest(
       this.config,
       {
         method: "GET",
@@ -51,6 +60,8 @@ export class UserResource {
       },
       options,
     );
+
+    return mapResponse("/v1/user/profiles", () => decodeUserProfiles(response));
   }
 
   /** GET /v1/user/templates — doc §6.4 */
@@ -65,7 +76,7 @@ export class UserResource {
       assertInRange(query.skip, 0, Number.MAX_SAFE_INTEGER, "skip");
     }
 
-    const response = await sendRequest<Wire<GetUserTemplatesResponse>>(
+    const response = await sendRequest(
       this.config,
       {
         method: "GET",
@@ -79,13 +90,6 @@ export class UserResource {
       options,
     );
 
-    return mapResponse("/v1/user/templates", () => ({
-      ...response,
-      items: response.items.map((item) => ({
-        ...item,
-        created_at: dateFromWire(item.created_at, "created_at"),
-        updated_at: dateFromWire(item.updated_at, "updated_at"),
-      })),
-    }));
+    return mapResponse("/v1/user/templates", () => decodeUserTemplates(response));
   }
 }
