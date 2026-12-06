@@ -1,4 +1,4 @@
-import { AdsefidWebhookVerificationError } from "../errors.js";
+import { AdsefidValidationError, AdsefidWebhookVerificationError } from "../errors.js";
 import type { WebhookEvent } from "./events.js";
 import {
   assertFresh,
@@ -80,13 +80,24 @@ function toBytes(rawBody: string | Uint8Array | ArrayBuffer): Uint8Array {
   return rawBody instanceof Uint8Array ? rawBody : new Uint8Array(rawBody);
 }
 
-function constantTimeEqual(expected: string, provided: string): boolean {
-  if (expected.length !== provided.length) {
+function decodeSignature(signature: string): Uint8Array | null {
+  let binary: string;
+  try {
+    binary = atob(signature);
+  } catch {
+    return null;
+  }
+  const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
+  return bytesToBase64(bytes) === signature ? bytes : null;
+}
+
+function constantTimeEqual(expected: Uint8Array, provided: Uint8Array | null): boolean {
+  if (provided === null || expected.length !== provided.length) {
     return false;
   }
   let difference = 0;
   for (let index = 0; index < expected.length; index += 1) {
-    difference |= expected.charCodeAt(index) ^ provided.charCodeAt(index);
+    difference |= (expected[index] as number) ^ (provided[index] as number);
   }
   return difference === 0;
 }
@@ -104,6 +115,12 @@ export async function verifyAndParseWebhook(
 ): Promise<WebhookEvent> {
   const { rawBody, signatureHeader, timestampHeader, secret } = params;
   const maxAgeSeconds = params.maxAgeSeconds ?? DEFAULT_MAX_AGE_SECONDS;
+  if (!Number.isFinite(maxAgeSeconds) || maxAgeSeconds < 0) {
+    throw new AdsefidValidationError(
+      "maxAgeSeconds must be a finite, non-negative number",
+      "maxAgeSeconds",
+    );
+  }
 
   const key = decodeSecret(secret);
   const timestamp = parseTimestampHeader(timestampHeader);
@@ -124,13 +141,12 @@ export async function verifyAndParseWebhook(
     false,
     ["sign"],
   );
-  // Base64-encoded directly from the raw HMAC digest bytes — no hex step.
+  // The header is Base64 of the raw HMAC digest bytes — no hex step — and is compared as bytes.
   const digest = new Uint8Array(await crypto.subtle.sign("HMAC", hmacKey, signedBytes));
-  const expectedSignature = bytesToBase64(digest);
 
   // Signature first, then freshness — the sibling SDKs check in this order, so
   // the same request reports the same failure everywhere.
-  if (!constantTimeEqual(expectedSignature, providedSignature)) {
+  if (!constantTimeEqual(digest, decodeSignature(providedSignature))) {
     throw new AdsefidWebhookVerificationError(SIGNATURE_MISMATCH_MESSAGE);
   }
   assertFresh(timestamp, maxAgeSeconds);

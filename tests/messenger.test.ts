@@ -6,8 +6,7 @@ import { MessengerResource } from "../src/resources/messenger.js";
 import { bodyJson, fetchStub, TEST_BASE_URL, testConfig } from "./helpers/fetchStub.js";
 import { fixtureText } from "./helpers/fixtures.js";
 
-// @types/node 18 (this SDK's floor) does not declare the global `File`, though
-// the runtime has it from Node 18 on. Describe just the shape the tests read.
+// Describe just the shape the tests read, rather than depending on the global `File` type.
 type UploadedFile = Blob & { name: string };
 
 function resourceFor(fixture: string) {
@@ -240,6 +239,22 @@ describe("file upload", () => {
       });
       const file = form.get("file") as UploadedFile;
       expect(await file.text()).toBe("stream");
+    });
+
+    it("stops reading a stream once it passes 15 MiB", async () => {
+      const chunk = new Uint8Array(MESSENGER_MAX_FILE_SIZE_BYTES / 4);
+      let pulls = 0;
+      const stream = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          pulls += 1;
+          controller.enqueue(chunk);
+        },
+      });
+
+      await expect(
+        buildFileFormData({ file: stream, filename: "a.bin", contentType: "video/mp4" }),
+      ).rejects.toBeInstanceOf(AdsefidValidationError);
+      expect(pulls).toBeLessThanOrEqual(6);
     });
 
     it("rejects content above 15 MiB inclusive", async () => {

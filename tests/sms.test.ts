@@ -452,6 +452,19 @@ describe("the client wires up the sms resource", () => {
 });
 
 describe.each(["sms", "messenger"] as const)("%s status lookup", (area) => {
+  it("sends each list deduplicated once and omits an empty one", async () => {
+    const stub = fetchStub({ body: '{"status":"success","data":{"receptors":[]}}' });
+    const client = new AdsefidClient(testConfig(stub));
+
+    await client[area].getStatus({ message_ids: ["a", "b", "a"], local_ids: ["l", "l"] });
+    await client[area].getStatus({ message_ids: [], local_ids: ["l"] });
+
+    expect(stub.calls.map((call) => bodyJson(call))).toEqual([
+      { message_ids: ["a", "b"], local_ids: ["l"] },
+      { local_ids: ["l"] },
+    ]);
+  });
+
   it.each([0, 2000, 2001])("checks the combined distinct limit: %i", async (count) => {
     const ids = Array.from(
       { length: count },

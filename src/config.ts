@@ -10,7 +10,7 @@ export interface AdsefidClientOptions {
   baseUrl?: string;
   /** Override the `fetch` implementation used for all HTTP calls (e.g. for testing). */
   fetchImpl?: typeof fetch;
-  /** Per-request timeout in milliseconds. Default `30000`. */
+  /** Per-request timeout in milliseconds, at most `2147483647`. Default `30000`. */
   timeoutMs?: number;
   /** Value sent in the `User-Agent` header. Defaults to `adsefid-js/<SDK_VERSION>`. */
   userAgent?: string;
@@ -18,6 +18,7 @@ export interface AdsefidClientOptions {
 
 export const DEFAULT_BASE_URL = "https://api.adsefid.com";
 export const DEFAULT_TIMEOUT_MS = 30_000;
+export const MAX_TIMEOUT_MS = 2_147_483_647;
 const SDK_VERSION =
   typeof __ADSEFID_SDK_VERSION__ === "undefined" ? "0+unknown" : __ADSEFID_SDK_VERSION__;
 export const DEFAULT_USER_AGENT = `adsefid-js/${SDK_VERSION}`;
@@ -40,6 +41,9 @@ function assertAbsoluteHttpUrl(baseUrl: string): void {
   if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
     throw new AdsefidValidationError("baseUrl must be an absolute http(s) URL", "baseUrl");
   }
+  if (parsed.search !== "" || parsed.hash !== "" || /[?#]/u.test(baseUrl)) {
+    throw new AdsefidValidationError("baseUrl must not contain a query or fragment", "baseUrl");
+  }
 }
 
 // Resolved per call rather than captured at construction, so a runtime or test that
@@ -53,6 +57,9 @@ export function resolveClientOptions(options: AdsefidClientOptions): ResolvedAds
   if (typeof options.apiKey !== "string" || options.apiKey.trim() === "") {
     throw new AdsefidValidationError("apiKey is required and must be non-blank", "apiKey");
   }
+  if (/[\r\n]/u.test(options.apiKey)) {
+    throw new AdsefidValidationError("apiKey must contain no line breaks", "apiKey");
+  }
   const baseUrl = options.baseUrl ?? DEFAULT_BASE_URL;
   assertAbsoluteHttpUrl(baseUrl);
 
@@ -65,8 +72,11 @@ export function resolveClientOptions(options: AdsefidClientOptions): ResolvedAds
   }
 
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
-    throw new AdsefidValidationError("timeoutMs must be a positive, finite number", "timeoutMs");
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0 || timeoutMs > MAX_TIMEOUT_MS) {
+    throw new AdsefidValidationError(
+      `timeoutMs must be a positive number of at most ${MAX_TIMEOUT_MS}`,
+      "timeoutMs",
+    );
   }
 
   return {

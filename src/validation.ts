@@ -34,7 +34,7 @@ export const LIMITS = {
 
 /**
  * The service normalizes a blank `local_id` to "not supplied" before validating
- * it, so an empty or whitespace-only value is accepted and simply omitted.
+ * it, so an empty or whitespace-only value is accepted and sent unchanged.
  */
 export function assertValidLocalId(localId: string | undefined, field = "local_id"): void {
   if (localId === undefined || localId.trim() === "") {
@@ -98,4 +98,23 @@ export function assertAtLeastOneProvided(
     const names = values.map((v) => v.name).join("/");
     throw new AdsefidValidationError(`At least one of ${names} is required`);
   }
+}
+
+export interface IdLookupBody {
+  message_ids?: string[] | undefined;
+  local_ids?: string[] | undefined;
+}
+
+export function buildIdLookupBody(lookup: IdLookupBody, max: number): IdLookupBody {
+  assertAtLeastOneProvided([
+    { name: "message_ids", value: lookup.message_ids },
+    { name: "local_ids", value: lookup.local_ids },
+  ]);
+  const messageIds = [...new Set(lookup.message_ids)];
+  const localIds = [...new Set(lookup.local_ids)];
+  assertMaxCount(messageIds.length + localIds.length, max, "message_ids+local_ids");
+  return {
+    message_ids: messageIds.length > 0 ? messageIds : undefined,
+    local_ids: localIds.length > 0 ? localIds : undefined,
+  };
 }

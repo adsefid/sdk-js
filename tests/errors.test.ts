@@ -74,6 +74,27 @@ describe("error envelope mapping", () => {
     expect(error instanceof AdsefidRateLimitError).toBe(rateLimited);
   });
 
+  it.each([
+    ["details that is not an object", '"details":"nope"'],
+    ["details.errors that is a list", '"details":{"errors":[]}'],
+    ["a field error without a name", '"details":{"errors":{"take":{"code":2024}}}'],
+    ["a non-integer field error code", '"details":{"errors":{"take":{"code":1.5,"name":"X"}}}'],
+    ["items that are not objects", '"details":{"items":[1]}'],
+    ["an item without an index", '"details":{"items":[{"errors":{}}]}'],
+  ])("keeps the code and name but drops %s", async (_name, details) => {
+    const user = userWith(
+      400,
+      `{"status":"error","error":{"code":2024,"name":"INVALID_PARAMETER",${details}}}`,
+    );
+
+    const caught = (await user.getInfo().catch((err: unknown) => err)) as AdsefidApiError;
+
+    expect(caught).toBeInstanceOf(AdsefidApiError);
+    expect(caught.code).toBe(2024);
+    expect(caught.codeName).toBe("INVALID_PARAMETER");
+    expect(caught.details).toBeUndefined();
+  });
+
   it("maps field errors to structured details", async () => {
     const user = userWith(400, fixtureText("errors/error.invalid_parameter.json"));
 

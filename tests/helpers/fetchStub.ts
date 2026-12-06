@@ -1,8 +1,7 @@
 import type { AdsefidClientOptions, ResolvedAdsefidClientOptions } from "../../src/config.js";
 import { resolveClientOptions } from "../../src/config.js";
 
-// Derive the argument types from `fetch` itself rather than naming the DOM
-// globals, which @types/node 18 (this SDK's floor) does not declare.
+// Derive the argument types from `fetch` itself rather than naming the DOM globals.
 type FetchInput = Parameters<typeof fetch>[0];
 type FetchInit = Parameters<typeof fetch>[1];
 

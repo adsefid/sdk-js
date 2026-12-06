@@ -1,5 +1,14 @@
 import type { ResolvedAdsefidClientOptions } from "../config.js";
-import { dateToWire, nullableDateFromWire, type Wire } from "../dates.js";
+import { dateToWire } from "../dates.js";
+import {
+  decodeCancel,
+  decodeMessengerBulk,
+  decodeMessengerFile,
+  decodeMessengerP2P,
+  decodeMessengerSingle,
+  decodeMessengerTemplate,
+  decodeStatus,
+} from "../decode.js";
 import { type CallOptions, sendRequest } from "../http.js";
 import type {
   CancelMessengerRequest,
@@ -18,12 +27,11 @@ import type {
 } from "../models/messenger.js";
 import { buildFileFormData, type UploadableFile } from "../multipart.js";
 import {
-  assertAtLeastOneProvided,
-  assertMaxCount,
   assertMaxLength,
   assertNonEmptyArray,
   assertRequired,
   assertValidLocalId,
+  buildIdLookupBody,
   LIMITS,
 } from "../validation.js";
 import { mapResponse } from "../wire.js";
@@ -51,7 +59,7 @@ export class MessengerResource {
     assertRequired(request.profile, "profile");
     assertValidLocalId(request.local_id, "local_id");
 
-    const response = await sendRequest<Wire<SendSingleMessengerResponse>>(
+    const response = await sendRequest(
       this.config,
       {
         method: "POST",
@@ -61,10 +69,7 @@ export class MessengerResource {
       options,
     );
 
-    return mapResponse("/v1/messenger/single", () => ({
-      ...response,
-      send_time: nullableDateFromWire(response.send_time, "send_time"),
-    }));
+    return mapResponse("/v1/messenger/single", () => decodeMessengerSingle(response));
   }
 
   /** POST /v1/messenger/bulk — item errors are returned in the partial response (doc §5.2). */
@@ -77,7 +82,7 @@ export class MessengerResource {
     assertMaxLength(request.message, LIMITS.messengerMessageMaxLength, "message");
     assertRequired(request.profile, "profile");
 
-    const response = await sendRequest<Wire<SendBulkMessengerResponse>>(
+    const response = await sendRequest(
       this.config,
       {
         method: "POST",
@@ -87,10 +92,7 @@ export class MessengerResource {
       options,
     );
 
-    return mapResponse("/v1/messenger/bulk", () => ({
-      ...response,
-      send_time: nullableDateFromWire(response.send_time, "send_time"),
-    }));
+    return mapResponse("/v1/messenger/bulk", () => decodeMessengerBulk(response));
   }
 
   /** POST /v1/messenger/p2p — item errors are returned in the partial response (doc §5.3). */
@@ -101,7 +103,7 @@ export class MessengerResource {
     assertNonEmptyArray(request.receptors, "receptors");
     assertRequired(request.profile, "profile");
 
-    const response = await sendRequest<Wire<SendP2PMessengerResponse>>(
+    const response = await sendRequest(
       this.config,
       {
         method: "POST",
@@ -111,10 +113,7 @@ export class MessengerResource {
       options,
     );
 
-    return mapResponse("/v1/messenger/p2p", () => ({
-      ...response,
-      send_time: nullableDateFromWire(response.send_time, "send_time"),
-    }));
+    return mapResponse("/v1/messenger/p2p", () => decodeMessengerP2P(response));
   }
 
   /** POST /v1/messenger/file — doc §5.4 */
@@ -127,7 +126,7 @@ export class MessengerResource {
     assertRequired(params.contentType, "contentType");
     const formData = await buildFileFormData(params);
 
-    return sendRequest<UploadMessengerFileResponse>(
+    const response = await sendRequest(
       this.config,
       {
         method: "POST",
@@ -136,6 +135,8 @@ export class MessengerResource {
       },
       options,
     );
+
+    return mapResponse("/v1/messenger/file", () => decodeMessengerFile(response));
   }
 
   /** POST /v1/messenger/cancel — doc §5.5 */
@@ -143,15 +144,9 @@ export class MessengerResource {
     request: CancelMessengerRequest,
     options?: CallOptions,
   ): Promise<CancelMessengerResponse> {
-    assertAtLeastOneProvided([
-      { name: "message_ids", value: request.message_ids },
-      { name: "local_ids", value: request.local_ids },
-    ]);
-    const combinedCount =
-      new Set(request.message_ids ?? []).size + new Set(request.local_ids ?? []).size;
-    assertMaxCount(combinedCount, LIMITS.combinedCancelIdsMax, "message_ids+local_ids");
+    buildIdLookupBody(request, LIMITS.combinedCancelIdsMax);
 
-    return sendRequest<CancelMessengerResponse>(
+    const response = await sendRequest(
       this.config,
       {
         method: "POST",
@@ -160,6 +155,8 @@ export class MessengerResource {
       },
       options,
     );
+
+    return mapResponse("/v1/messenger/cancel", () => decodeCancel(response));
   }
 
   /** POST /v1/messenger/template — doc §5.6 */
@@ -173,7 +170,7 @@ export class MessengerResource {
     assertRequired(request.profile, "profile");
     assertValidLocalId(request.local_id, "local_id");
 
-    const response = await sendRequest<Wire<SendTemplateMessengerResponse>>(
+    const response = await sendRequest(
       this.config,
       {
         method: "POST",
@@ -183,11 +180,7 @@ export class MessengerResource {
       options,
     );
 
-    return mapResponse("/v1/messenger/template", () => ({
-      ...response,
-      send_time: nullableDateFromWire(response.send_time, "send_time"),
-      expiry_date: nullableDateFromWire(response.expiry_date, "expiry_date"),
-    }));
+    return mapResponse("/v1/messenger/template", () => decodeMessengerTemplate(response));
   }
 
   /** QUERY /v1/messenger/status — up to 2,000 distinct IDs in a JSON body (doc §5.7). */
@@ -195,33 +188,18 @@ export class MessengerResource {
     query: GetMessengerStatusQuery,
     options?: CallOptions,
   ): Promise<GetMessengerStatusResponse> {
-    assertAtLeastOneProvided([
-      { name: "message_ids", value: query.message_ids },
-      { name: "local_ids", value: query.local_ids },
-    ]);
-    const combinedCount =
-      new Set(query.message_ids ?? []).size + new Set(query.local_ids ?? []).size;
-    assertMaxCount(combinedCount, LIMITS.combinedStatusIdsMax, "message_ids+local_ids");
+    const jsonBody = buildIdLookupBody(query, LIMITS.combinedStatusIdsMax);
 
-    const response = await sendRequest<Wire<GetMessengerStatusResponse>>(
+    const response = await sendRequest(
       this.config,
       {
         method: "QUERY",
         path: "/v1/messenger/status",
-        jsonBody: {
-          message_ids: query.message_ids?.length ? [...new Set(query.message_ids)] : undefined,
-          local_ids: query.local_ids?.length ? [...new Set(query.local_ids)] : undefined,
-        },
+        jsonBody,
       },
       options,
     );
 
-    return mapResponse("/v1/messenger/status", () => ({
-      receptors: response.receptors.map((receptor) => ({
-        ...receptor,
-        send_time: nullableDateFromWire(receptor.send_time, "send_time"),
-        delivery_time: nullableDateFromWire(receptor.delivery_time, "delivery_time"),
-      })),
-    }));
+    return mapResponse("/v1/messenger/status", () => decodeStatus(response));
   }
 }

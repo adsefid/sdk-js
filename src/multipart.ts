@@ -22,14 +22,36 @@ export interface BuildFileFormDataParams {
 export async function buildFileFormData(params: BuildFileFormDataParams): Promise<FormData> {
   const blob = await toBlob(params.file, params.contentType);
   if (blob.size > MESSENGER_MAX_FILE_SIZE_BYTES) {
-    throw new AdsefidValidationError(
-      `file must be at most ${MESSENGER_MAX_FILE_SIZE_BYTES} bytes (15 MiB), got ${blob.size}`,
-      "file",
-    );
+    throw fileTooLarge(String(blob.size));
   }
   const formData = new FormData();
   formData.set("file", blob, params.filename);
   return formData;
+}
+
+function fileTooLarge(got: string): AdsefidValidationError {
+  return new AdsefidValidationError(
+    `file must be at most ${MESSENGER_MAX_FILE_SIZE_BYTES} bytes (15 MiB), got ${got}`,
+    "file",
+  );
+}
+
+async function readLimited(stream: ReadableStream<Uint8Array>, contentType: string): Promise<Blob> {
+  const reader = stream.getReader();
+  const chunks: Uint8Array<ArrayBuffer>[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) {
+      return new Blob(chunks, { type: contentType });
+    }
+    total += value.byteLength;
+    if (total > MESSENGER_MAX_FILE_SIZE_BYTES) {
+      await reader.cancel();
+      throw fileTooLarge(`more than ${MESSENGER_MAX_FILE_SIZE_BYTES}`);
+    }
+    chunks.push(value.slice());
+  }
 }
 
 async function toBlob(file: UploadableFile, contentType: string): Promise<Blob> {
@@ -43,6 +65,5 @@ async function toBlob(file: UploadableFile, contentType: string): Promise<Blob> 
   if (file instanceof ArrayBuffer) {
     return new Blob([file], { type: contentType });
   }
-  const buffered = await new Response(file).blob();
-  return buffered.slice(0, buffered.size, contentType);
+  return readLimited(file, contentType);
 }

@@ -1,12 +1,7 @@
-import { dateFromWire, nullableDateFromWire, type Wire } from "../dates.js";
-import { AdsefidWebhookVerificationError } from "../errors.js";
-import type {
-  MessengerStatusWebhookEvent,
-  ReceiveWebhookEvent,
-  StatusWebhookEvent,
-  StatusWebhookItem,
-  WebhookEvent,
-} from "./events.js";
+import { dateFromWire, nullableDateFromWire } from "../dates.js";
+import { AdsefidError, AdsefidWebhookVerificationError } from "../errors.js";
+import { list, nullableStr, num, obj, str } from "../wire.js";
+import type { ReceiveWebhookItem, StatusWebhookItem, WebhookEvent } from "./events.js";
 import { WEBHOOK_EVENT_TYPES } from "./headers.js";
 
 export const DEFAULT_MAX_AGE_SECONDS = 300;
@@ -70,75 +65,67 @@ function parseWebhookEvent(value: unknown): WebhookEvent {
   if (typeof value !== "object" || value === null) {
     throw new AdsefidWebhookVerificationError("Webhook payload is not an object");
   }
-  const record = value as Record<string, unknown>;
-  const type = record.type;
+  const type = (value as Record<string, unknown>).type;
   if (typeof type !== "string" || !KNOWN_EVENT_TYPES.has(type as WebhookEvent["type"])) {
     throw new AdsefidWebhookVerificationError(`Unknown webhook event type: ${String(type)}`);
   }
-  if (
-    typeof record.id !== "string" ||
-    typeof record.occurred_at !== "string" ||
-    typeof record.attempt !== "number" ||
-    typeof record.version !== "string" ||
-    !Array.isArray(record.data)
-  ) {
-    throw new AdsefidWebhookVerificationError("Webhook payload is missing required fields");
+  try {
+    return decodeWebhookEvent(value, type);
+  } catch (err) {
+    if (err instanceof AdsefidError) {
+      throw err;
+    }
+    throw new AdsefidWebhookVerificationError(
+      `Webhook payload is missing required fields or has invalid ones: ${(err as Error).message}`,
+    );
   }
-  const occurredAt = dateFromWire(
-    record.occurred_at,
-    "occurred_at",
-    AdsefidWebhookVerificationError,
-  );
+}
 
+function decodeWebhookEvent(value: unknown, type: string): WebhookEvent {
+  const o = obj(value, "payload");
+  const base = {
+    id: str(o.id, "id"),
+    occurred_at: dateFromWire(o.occurred_at, "occurred_at", AdsefidWebhookVerificationError),
+    attempt: num(o.attempt, "attempt"),
+    version: str(o.version, "version"),
+  };
   switch (type) {
-    case WEBHOOK_EVENT_TYPES.receive: {
-      const event = value as Wire<ReceiveWebhookEvent>;
-      return {
-        ...event,
-        occurred_at: occurredAt,
-        data: event.data.map((item, index) => {
-          const record = webhookItem(item, index);
-          return {
-            ...record,
-            receive_date: dateFromWire(
-              record.receive_date,
-              `data[${index}].receive_date`,
-              AdsefidWebhookVerificationError,
-            ),
-          };
-        }),
-      };
-    }
-    case WEBHOOK_EVENT_TYPES.status: {
-      const event = value as Wire<StatusWebhookEvent>;
-      return { ...event, occurred_at: occurredAt, data: parseStatusItems(event.data) };
-    }
-    case WEBHOOK_EVENT_TYPES.messengerStatus: {
-      const event = value as Wire<MessengerStatusWebhookEvent>;
-      return { ...event, occurred_at: occurredAt, data: parseStatusItems(event.data) };
-    }
+    case WEBHOOK_EVENT_TYPES.receive:
+      return { ...base, type, data: list(o.data, "data", receiveItem) };
+    case WEBHOOK_EVENT_TYPES.status:
+      return { ...base, type, data: list(o.data, "data", statusItem) };
+    case WEBHOOK_EVENT_TYPES.messengerStatus:
+      return { ...base, type, data: list(o.data, "data", statusItem) };
     default:
       throw new AdsefidWebhookVerificationError(`Unknown webhook event type: ${String(type)}`);
   }
 }
 
-function parseStatusItems(items: Wire<StatusWebhookItem>[]): StatusWebhookItem[] {
-  return items.map((item, index) => {
-    const record = webhookItem(item, index);
-    return {
-      ...record,
-      delivery_time: nullableDateFromWire(
-        record.delivery_time,
-        `data[${index}].delivery_time`,
-        AdsefidWebhookVerificationError,
-      ),
-    };
-  });
+function receiveItem(value: unknown, field: string): ReceiveWebhookItem {
+  const o = obj(value, field);
+  return {
+    id: num(o.id, `${field}.id`),
+    line_number: str(o.line_number, `${field}.line_number`),
+    sender: str(o.sender, `${field}.sender`),
+    message: str(o.message, `${field}.message`),
+    receive_date: dateFromWire(
+      o.receive_date,
+      `${field}.receive_date`,
+      AdsefidWebhookVerificationError,
+    ),
+  };
 }
 
-function webhookItem<TItem extends object>(value: TItem, index: number): TItem {
-  if (typeof value !== "object" || value === null) {
-    throw new AdsefidWebhookVerificationError(`'data[${index}]' must be an object.`);
-  }
-  return value;
+function statusItem(value: unknown, field: string): StatusWebhookItem {
+  const o = obj(value, field);
+  return {
+    id: str(o.id, `${field}.id`),
+    local_id: nullableStr(o.local_id, `${field}.local_id`),
+    status_delivery: num(o.status_delivery, `${field}.status_delivery`),
+    delivery_time: nullableDateFromWire(
+      o.delivery_time,
+      `${field}.delivery_time`,
+      AdsefidWebhookVerificationError,
+    ),
+  };
 }
