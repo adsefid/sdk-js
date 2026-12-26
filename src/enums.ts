@@ -209,5 +209,4 @@ export const TemplateParameterType = {
 } as const;
 
 export type TemplateParameterType =
-  | (typeof TemplateParameterType)[keyof typeof TemplateParameterType]
-  | (string & {});
+  (typeof TemplateParameterType)[keyof typeof TemplateParameterType] | (string & {});
