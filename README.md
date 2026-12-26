@@ -9,7 +9,7 @@ cancels unsent messages, reads inbound SMS, looks up account data, and verifies 
 
 It is built only on Web-standard APIs (`fetch`, `FormData`, `Blob`, `AbortController`, Web
 Crypto), has no runtime dependencies, and ships its own types. It is verified against API
-documentation **v1.15.0**. Sibling SDKs exist for .NET, Go, PHP and Python with the same shape.
+documentation **v1.16.0**. Sibling SDKs exist for .NET, Go, PHP and Python with the same shape.
 
 **Server-side only.** The SDK holds your secret API key. Never bundle it into browser code.
 
@@ -95,6 +95,12 @@ approval, queued or scheduled, with no refund, and at most 2,000 distinct IDs ac
 Status lookups use `QUERY` with JSON arrays, supporting up to 2,000 distinct IDs in one request.
 Unmatched cancellation IDs appear in `failed_to_cancel` with error codes 2046 or 2029; a missing
 local ID match has a null message ID. Check each item's status or error code.
+
+`PROCESSING_FAILED` (1017) means an accepted SMS or Messenger message failed before dispatch.
+The service refunds the charge. For 48 hours, status lookups return null `send_time` and
+`delivery_time`. Status webhooks report 1017 in `status_delivery` and the failure time in
+`delivery_time`. You can retry with the same `local_id` on that channel. Afterward, use the
+original `message_id` to look up the failed attempt.
 
 ## Bulk and P2P: partial success is not an error
 
@@ -297,5 +303,5 @@ also runs under Bun and Deno (`make runtimes`). See [AGENTS.md](AGENTS.md).
 ## Versioning and license
 
 Semantic Versioning, independent of the API documentation. SDK version **1.1.1**, verified
-against API documentation **v1.15.0**. Releases use `v<version>` tags. See
+against API documentation **v1.16.0**. Releases use `v<version>` tags. See
 [CHANGELOG.md](CHANGELOG.md). MIT licensed, see [LICENSE](LICENSE).

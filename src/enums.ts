@@ -33,6 +33,7 @@ export const WebServiceMessageStatus = {
   INVALID_RECEIVER: 1014,
   UNDELIVERABLE: 1015,
   SENDER_LIMIT_REACHED: 1016,
+  PROCESSING_FAILED: 1017,
   UNKNOWN: 1999,
 } as const;
 

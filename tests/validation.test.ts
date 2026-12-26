@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   isWebServiceMessageStatus,
   isWebServiceResponseCode,
+  WebServiceMessageStatus,
   WebServiceResponseCode,
   WebServiceResponseCodeHttpStatus,
 } from "../src/enums.js";
@@ -187,9 +188,14 @@ describe("assertAtLeastOneProvided", () => {
 });
 
 describe("WebServiceCode guards", () => {
+  it("maps processing failures to status 1017", () => {
+    expect(WebServiceMessageStatus.PROCESSING_FAILED).toBe(1017);
+  });
+
   it.each([
     [1000, true, false],
     [1002, true, false],
+    [1017, true, false],
     [2025, false, true],
     [2014, false, true],
     [2046, false, true],
